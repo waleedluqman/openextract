@@ -122,6 +122,7 @@ python scripts/bench.py
 ```
 
 ### Example output
+```
 [import] cold-start cost of import openextract (subprocess)
 
 median= 2095.88 ms  best= 1934.02 ms  worst= 4035.63 ms[_get_media] resolving input_file to (bytes, media_type)
