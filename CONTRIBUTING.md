@@ -75,3 +75,97 @@ If you need to add a dependency that was published in the last 24 hours, hold of
 ## Questions?
 
 Open an issue on GitHub.
+## Benchmarking (`scripts/bench.py`)
+
+The `scripts/bench.py` script measures the **local CPU overhead** that openextract
+adds on every call — the work that happens around the LLM, not inside it.
+Because this overhead compounds across `extract_many`, keeping it low matters.
+
+### What it measures
+
+| Section | What is timed |
+|---|---|
+| `[import]` | Cold-start cost of `import openextract`, measured via subprocess (5 runs) |
+| `[_get_media]` | Resolving an input file or raw bytes to `(bytes, media_type)` |
+| `[_get_media_type]` | MIME type detection via `mimetypes.guess_type` |
+| `[dotenv]` | Cost of `load_dotenv()`, which is called inside every `extract()` call |
+| `[_build_agent]` | Constructing a `pydantic_ai.Agent` for ollama and non-ollama providers |
+| `[extract]` | Full `extract()` and `extract_many()` pipeline with the LLM call mocked out |
+
+### What it does NOT measure
+
+- **LLM inference time** — model speed depends entirely on your provider
+- **Network latency** — API round-trips are mocked out entirely
+- **Extraction accuracy** — this is a performance benchmark only
+- **Memory usage** — not tracked
+
+### Prerequisites
+
+Install the package in development mode:
+
+```bash
+uv venv
+source .venv/bin/activate      # Mac/Linux
+.venv\Scripts\activate         # Windows
+
+uv pip install -e ".[all]"
+```
+
+No real API keys are required — the script sets dummy credentials automatically.
+
+### How to run
+
+From the root of the repository:
+
+```bash
+python scripts/bench.py
+```
+
+### Example output
+[import] cold-start cost of import openextract (subprocess)
+
+median= 2095.88 ms  best= 1934.02 ms  worst= 4035.63 ms[_get_media] resolving input_file to (bytes, media_type)
+
+path: small text (~11 B)                   median=  320.70 us  p95=  457.00 us  best=  211.70 us  (n=2000)
+
+path: medium pdf (~50 KB)                  median=  362.05 us  p95=  463.50 us  best=  246.30 us  (n=1000)
+
+path: large pdf (~5 MB)                    median=   2.512 ms  p95=   3.343 ms  best=   2.071 ms  (n=200)
+
+bytes input (100 KB, just type-check)      median=    0.40 us  p95=    0.80 us  best=    0.40 us  (n=20000)[_get_media_type] mimetypes.guess_type
+
+guess_type('foo.pdf')                      median=    5.20 us  p95=   10.90 us  best=    5.00 us  (n=20000)[dotenv] per-call cost of load_dotenv()  (called inside every extract!)
+
+load_dotenv() (no .env present)            median=  455.00 us  p95=  820.70 us  best=  420.20 us  (n=2000)
+
+
+> Your numbers will differ based on your machine. Do not treat these as
+> universal performance guarantees.
+
+### How to interpret the output
+
+Each line reports three numbers:
+
+- **median** — the most reliable number to compare across runs
+- **p95** — 95th percentile; shows near-worst-case without being skewed by outliers
+- **best** — the single fastest run; reflects ideal cache conditions only
+
+Always compare **medians** when checking for regressions, not best times.
+A result worth investigating is one where the median increases significantly
+(more than 2×) after your change in a section directly related to what you modified.
+
+The `[dotenv]` section deserves special attention — `load_dotenv()` runs on
+every single `extract()` call, so even small regressions here affect all users.
+
+The `[import]` section is the most variable — it depends on Python startup,
+disk speed, and OS caching. A spread between best and worst of 2× is normal.
+
+### When to run it
+
+Run the benchmark:
+
+- Before and after any change to `_extract.py`, media handling, or agent construction
+- Before opening a pull request that touches core extraction logic
+- After a large refactor, to confirm no regressions were introduced
+
+You do not need to run it for documentation-only or test-only changes.
